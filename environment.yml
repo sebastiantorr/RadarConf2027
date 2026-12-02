@@ -1,0 +1,20 @@
+# Local environment for running the notebooks in JupyterLab instead of the browser site.
+# Create it with:
+#
+#     conda env create -f environment.yml
+#     conda activate radarconf27
+#     cd content
+#     jupyter lab
+#
+# The notebooks use only numpy, matplotlib and ipywidgets, so they also run in the
+# browser (Pyodide) without changes.
+
+name: radarconf27
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - jupyterlab>=4.4
+  - numpy
+  - matplotlib
+  - ipywidgets
