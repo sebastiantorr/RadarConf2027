@@ -51,7 +51,7 @@ numpy only (no scipy), so everything runs under Pyodide.
 """
 import numpy as np
 
-__version__ = "0.7.1 (12 Nov 2026)"
+__version__ = "0.7.2 (8 Dec 2026)"
 
 # ----------------------------------------------------------------------------
 # Constants
@@ -1662,7 +1662,9 @@ class Sector:
     """A sector of time series in the course format (see load_sector)."""
 
     def __init__(self, d):
-        s = float(d["scale"])
+        s = np.asarray(d["scale"], dtype=np.float32)
+        if s.ndim:                      # one factor per radial and gate (large dynamic range)
+            s = s[..., None]
         self.vh = (d["ih"].astype(np.float32) + 1j * d["qh"].astype(np.float32)) * s
         self.vv = (d["iv"].astype(np.float32) + 1j * d["qv"].astype(np.float32)) * s if "iv" in d else None
         self.range_km = d["range_km"].astype(float)
@@ -1674,6 +1676,9 @@ class Sector:
         self.zcal_db = float(d["zcal_db"])
         self.label = str(d["label"])
         self.presets = {str(k): float(v) for k, v in zip(d["presets_name"], d["presets_km"])}
+        names = [str(k) for k in d["presets_name"]]
+        self.preset_rad = {k: int(v) for k, v in zip(names, d["presets_rad"])} if "presets_rad" in d else {}
+        self.preset_npool = {k: int(v) for k, v in zip(names, d["presets_npool"])} if "presets_npool" in d else {}
         self.ref = {k[4:]: d[k] for k in d.files if k.startswith("ref_")}
         self.tilt_power = d["tilt_power"] if "tilt_power" in d else None
         self.n_rad, self.n_gates, self.M = self.vh.shape
@@ -1682,6 +1687,22 @@ class Sector:
     def gate(self, name_or_km, offset=0):
         km = self.presets[name_or_km] if isinstance(name_or_km, str) else float(name_or_km)
         return int(np.clip(np.argmin(np.abs(self.range_km - km)) + offset, 0, self.n_gates - 1))
+
+    def radial(self, name):
+        """Radial index of a named gate (the center radial unless the file gives one)."""
+        return self.preset_rad.get(name, self.center)
+
+    def radials(self, name, pool=True):
+        """Radials that go with a named gate: its own radial, or the group to pool
+        (every radial unless the file says how many)."""
+        c = self.radial(name)
+        if not pool:
+            return np.array([c])
+        n = self.preset_npool.get(name, self.n_rad)
+        if n >= self.n_rad:
+            return np.arange(self.n_rad)
+        lo = int(np.clip(c - n // 2, 0, self.n_rad - n))
+        return np.arange(lo, lo + n)
 
     def __repr__(self):
         return (f"{self.label}: {self.n_rad} radials × {self.n_gates} gates × {self.M} pulses, "
@@ -1692,11 +1713,13 @@ class Sector:
 def load_sector(path="data/sector.npz"):
     """Load a sector saved in the course format:
       ih, qh [, iv, qv]  int16 [n_rad, n_gates, M]   I and Q in counts
-      scale              float   multiply counts by this
+      scale              float, or [n_rad, n_gates]   multiply counts by this
       noise_h [, noise_v] noise power per sample, in (scaled) units of |V|^2
       range_km [n_gates], az_deg [n_rad], lam_m, prt_s
       zcal_db            dBZ = 10log10(S/N) + 20log10(r_km/50) + zcal_db
       label, presets_name [k], presets_km [k]
+      presets_rad [k], presets_npool [k]   optional: radial of each named gate and the
+                         number of radials around it to pool (1 = that radial only)
       ref_*              optional reference profiles per gate (NaN where undefined)
       tilt_power         optional [n_az, n_gates] mean power for the whole tilt
     """
