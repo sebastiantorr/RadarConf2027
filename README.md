@@ -21,7 +21,7 @@ Start with `nb0_start_here.ipynb`. It checks that your browser runs the notebook
 | `nb6_range_velocity_ambiguities.ipynb` | Range and velocity ambiguities |
 | `nb7_data_quality_scan_design.ipynb` | Data quality and scan design |
 
-Every notebook imports `content/wxr.py`, the course module with the simulator, the estimators and the plotting panels. `content/data/ktbw_sector.npz`, used by notebooks 1 and 4, is a short extract of WSR-88D (KTBW) time series from 28 September 2022, and `content/data/ktbw_ppi.npz` holds the reflectivity and velocity images of the same scan, from the NEXRAD Level II archive. `content/data/ktbw_zdr.npz`, used by notebook 4, holds that archive's calibrated differential reflectivity at the same gates. The other time series in `content/data/` are simulated, in the course's data format, so those notebooks can show the true values next to the estimates.
+Every notebook imports `content/wxr.py`, the course module with the simulator, the estimators and the plotting panels. `content/data/ktbw_sector.npz`, used by notebooks 1, 4 and 5, is a short extract of WSR-88D (KTBW) time series from 28 September 2022, and `content/data/ktbw_ppi.npz` holds the reflectivity and velocity images of the same scan, from the NEXRAD Level II archive. `content/data/ktbw_zdr.npz`, used by notebook 4, holds that archive's calibrated differential reflectivity at the same gates. The other time series in `content/data/` are simulated, in the course's data format, so those notebooks can show the true values next to the estimates.
 
 ## Running locally
 
