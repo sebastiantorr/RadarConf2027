@@ -27,8 +27,8 @@ Contents in this version (NB1 to NB7)
                          true_moments, wrap
   windows .............. window, window_meff, window_sigma0, WINDOWS, WINDOW_LABELS
   clutter (NB5) ........ simulate_clutter, canceller, regression_filter, clutter_shape,
-                         notch_halfwidth, choose_window, clutter_filter, lags_from_spectrum,
-                         cpa, censor_dbfordb, ROT_RATE_SIGMA_C
+                         notch_halfwidth, mainlobe_width, choose_window, clutter_filter,
+                         lags_from_spectrum, dualpol_notch, cpa, censor_dbfordb
   ambiguities (NB6) .... TS_SZ, ra, overlay_r1, overlay_bias, batch_classify, phase_code,
                          trip_phase, simulate_trips, cohere, sz_notch_mask, sz_process,
                          KAPPAS, sprt_times, simulate_sprt, sprt_velocities, sprt_rules,
@@ -51,7 +51,7 @@ numpy only (no scipy), so everything runs under Pyodide.
 """
 import numpy as np
 
-__version__ = "0.7.2 (8 Dec 2026)"
+__version__ = "0.7.3 (31 Dec 2026)"
 
 # ----------------------------------------------------------------------------
 # Constants
@@ -940,6 +940,18 @@ def notch_halfwidth(cnr_db, M, win, sc=SIGMA_C, Ts=TS, lam=LAM, margin_db=None):
     return k if np.ndim(cnr_db) else int(k[0])
 
 
+_MAINLOBE = {}
+
+
+def mainlobe_width(win, M, sc=SIGMA_C, Ts=TS, lam=LAM):
+    """Width (m/s) of the Gaussian that stands for clutter seen through window win: the
+    clutter's width sc and the window's own width (window_sigma0), in quadrature."""
+    key = (win, M, sc, Ts, lam)
+    if key not in _MAINLOBE:
+        _MAINLOBE[key] = float(np.hypot(sc, window_sigma0(win, M, Ts, lam)))
+    return _MAINLOBE[key]
+
+
 def choose_window(cnr_db, M, sc=SIGMA_C, Ts=TS, lam=LAM, windows=WINDOWS, margin_db=None):
     """Adaptive window selection (the idea behind CLEAN-AP's window choice): the window
     that needs the narrowest notch at this clutter-to-noise ratio; among windows that
@@ -1006,10 +1018,15 @@ def clutter_filter(V, N, method="gmap", win="blackman", order=2, sc=SIGMA_C, Ts=
       'notch'       spectral notch: window, DFT, set the clutter bins to the noise level
       'gmap'        GMAP-style: the same notch, then a Gaussian with the power, mean and
                     width of the rest of the spectrum fills it (iterated)
-      'adaptive'    GMAP-style with the window chosen per dwell from the clutter-to-noise
+      'adaptive'    the same fill, with the window chosen per dwell from the clutter-to-noise
                     ratio (choose_window), the idea CLEAN-AP's window choice is built on
-    The notch width comes from notch_halfwidth with the clutter power estimated from the
-    three bins around 0 m/s, so weather near 0 m/s is taken for clutter, as in practice.
+    The clutter power comes from the three bins around 0 m/s, so weather near 0 m/s is taken
+    for clutter, as in practice. For 'notch' and 'gmap' the notch holds the bins where a
+    Gaussian with that power and the width mainlobe_width() stands above the noise. That
+    covers the window's main lobe and trusts its sidelobes, so leakage from very strong
+    clutter stays behind. (Until 0.7.2 it was as wide as the leakage, like 'adaptive', which
+    put the Z bias near 0 m/s far outside what the WSR-88D allows.) For 'adaptive' it
+    comes from notch_halfwidth: every bin where the leakage stands above the noise.
     Returns a dict: R0, R1, R2 after filtering (feed them to moments_lags with N), and for
     the spectral methods vel, P (periodogram), Pf (filtered), mask (notched bins), k (notch
     half-width per dwell, −1 = no notch) and win (window per dwell)."""
@@ -1046,11 +1063,17 @@ def clutter_filter(V, N, method="gmap", win="blackman", order=2, sc=SIGMA_C, Ts=
             _, Pw = periodogram(X[sel], Ts, lam, wn)
             sh, env, d = _shape_env(M, wn, sc, Ts, lam)
             c3 = d <= 1
-            C_hat = np.maximum(Pw[:, c3].sum(-1) - c3.sum() * nb, 0) / sh[c3].sum()
-            mg = NOTCH_MARGIN_DB if margin_db is None else margin_db
-            thr = nb / np.maximum(C_hat * 10 ** (mg / 10), 1e-30)
-            kk = np.sum(env[None, 1:] > thr[:, None], axis=1)
-            kk = np.where(env[0] > thr, np.maximum(kk, min_halfwidth), -1)
+            mg = 10 ** ((NOTCH_MARGIN_DB if margin_db is None else margin_db) / 10)
+            P3 = np.maximum(Pw[:, c3].sum(-1) - c3.sum() * nb, 0) * mg
+            if method == "adaptive":                       # as wide as the leakage above the noise
+                thr = nb / np.maximum(P3 / sh[c3].sum(), 1e-30)
+                kk = np.sum(env[None, 1:] > thr[:, None], axis=1)
+                kk = np.where(env[0] > thr, np.maximum(kk, min_halfwidth), -1)
+            else:                                          # as wide as a Gaussian main lobe above the noise
+                sg = mainlobe_width(wn, M, sc, Ts, lam)
+                A = P3 / np.exp(-(d[c3] * dv) ** 2 / (2 * sg ** 2)).sum()
+                kk = np.floor(sg * np.sqrt(2 * np.log(np.maximum(A / nb, 1.0))) / dv).astype(int)
+                kk = np.where(A > nb, np.maximum(kk, min_halfwidth), -1)
             kk = np.minimum(kk, M // 2 - 2)
             mk = d[None, :] <= kk[:, None]
             if method == "notch":
@@ -1067,6 +1090,26 @@ def clutter_filter(V, N, method="gmap", win="blackman", order=2, sc=SIGMA_C, Ts=
     out.update(R0=np.asarray(R[0]).reshape(lead), R1=np.asarray(R[1]).reshape(lead),
                R2=np.asarray(R[2]).reshape(lead))
     return out
+
+
+def dualpol_notch(vh, vv, mask, N_h, N_v, win="blackman"):
+    """Polarimetric variables after the same notch in both channels, with nothing put back in
+    its place: powers and cross-correlation are summed over the DFT bins outside mask
+    ([..., M], ascending velocity, as clutter_filter returns it). Returns dict zdr, phidp, rhohv."""
+    M = vh.shape[-1]
+    w = window(win, M)
+    _, order = vel_axis(M)
+    Fh, Fv = (np.fft.fft(np.asarray(x) * w, axis=-1)[..., order] / M for x in (vh, vv))
+    keep = ~np.asarray(mask)
+    n = keep.sum(-1)
+    Sh = np.sum(np.abs(Fh) ** 2 * keep, -1) - n * N_h / M
+    Sv = np.sum(np.abs(Fv) ** 2 * keep, -1) - n * N_v / M
+    R = np.sum(np.conj(Fh) * Fv * keep, -1)
+    ok = (Sh > 0) & (Sv > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return dict(zdr=np.where(ok, 10 * np.log10(np.where(ok, Sh, 1) / np.where(ok, Sv, 1)), np.nan),
+                    phidp=np.degrees(np.angle(R)),
+                    rhohv=np.where(ok, np.abs(R) / np.sqrt(np.where(ok, Sh * Sv, 1)), np.nan))
 
 
 def cpa(V, axis=-1):
