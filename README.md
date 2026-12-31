@@ -14,14 +14,14 @@ Start with `nb0_start_here.ipynb`. It checks that your browser runs the notebook
 |---|---|
 | `nb0_start_here.ipynb` | Start here: browser check, course map, notation |
 | `nb1_random_signals.ipynb` | Random signals from a distributed target |
-| `nb2_doppler_spectrum.ipynb` | The Doppler spectrum and estimation domains |
+| `nb2_doppler_spectrum.ipynb` | The Doppler spectrum and the autocorrelation |
 | `nb3_moment_estimators.ipynb` | Spectral moment estimators |
 | `nb4_polarimetric.ipynb` | Polarimetric variables |
 | `nb5_ground_clutter.ipynb` | Ground clutter |
 | `nb6_range_velocity_ambiguities.ipynb` | Range and velocity ambiguities |
 | `nb7_data_quality_scan_design.ipynb` | Data quality and scan design |
 
-Every notebook imports `content/wxr.py`, the course module with the simulator, the estimators and the plotting panels. `content/data/ktbw_sector.npz`, used by notebook 1, is a short extract of WSR-88D (KTBW) time series from 28 September 2022. The other time series in `content/data/` are simulated, in the course's data format, so those notebooks can show the true values next to the estimates.
+Every notebook imports `content/wxr.py`, the course module with the simulator, the estimators and the plotting panels. `content/data/ktbw_sector.npz`, used by notebook 1, is a short extract of WSR-88D (KTBW) time series from 28 September 2022, and `content/data/ktbw_ppi.npz` holds the reflectivity and velocity images of the same scan, from the NEXRAD Level II archive. The other time series in `content/data/` are simulated, in the course's data format, so those notebooks can show the true values next to the estimates.
 
 ## Running locally
 
@@ -38,7 +38,7 @@ The site is rebuilt from `content/` and published to GitHub Pages on every push 
 
 © 2027 Sebastián Torres and Rakshith Jagannath. The notebooks, code and data in this repository are licensed under the Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0); see `LICENSE` or https://creativecommons.org/licenses/by-nc/4.0/.
 
-The exception is `content/data/ktbw_sector.npz`, an extract of NEXRAD (WSR-88D KTBW) time series. NEXRAD data are freely available, and the license above does not restrict their use.
+The exceptions are `content/data/ktbw_sector.npz` and `content/data/ktbw_ppi.npz`, extracts of NEXRAD (WSR-88D KTBW) data. NEXRAD data are freely available, and the license above does not restrict their use.
 
 ## Contact
 
