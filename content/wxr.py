@@ -30,9 +30,9 @@ Contents in this version (NB1 to NB7)
                          notch_halfwidth, mainlobe_width, choose_window, clutter_filter,
                          lags_from_spectrum, dualpol_notch, cpa, censor_dbfordb
   ambiguities (NB6) .... TS_SZ, ra, overlay_r1, overlay_bias, batch_classify, phase_code,
-                         trip_phase, simulate_trips, cohere, sz_notch_mask, sz_process,
+                         trip_phase, simulate_trips, cohere, sz_notch_mask, sz_process, sz_recover,
                          KAPPAS, sprt_times, simulate_sprt, sprt_velocities, sprt_rules,
-                         dealias_sprt, sprt_segments, sprt_process
+                         dealias_sprt, dealias_pair, sprt_segments, sprt_process
   data quality (NB7) ... erlang_sf, erlang_isf, lag_sum, sqi, censor_snr,
                          ovs_correlation, whitening, noise_enhancement, ovs_power_sd,
                          ovs_vrf, ovs_bias_db, simulate_ovs, ovs_power
@@ -51,7 +51,7 @@ numpy only (no scipy), so everything runs under Pyodide.
 """
 import numpy as np
 
-__version__ = "0.7.3 (31 Dec 2026)"
+__version__ = "0.7.4 (1 Jan 2027)"
 
 # ----------------------------------------------------------------------------
 # Constants
@@ -1142,7 +1142,7 @@ def ra(Ts=TS):
 
 
 def overlay_r1(comps, Ts=TS, lam=LAM, lag=1):
-    """Expected R(lag·Ts) of overlaid Gaussian echoes comps = [(S, v, sv), ...]. The echoes come
+    """Expected R(lag) of overlaid Gaussian echoes comps = [(S, v, sv), ...]. The echoes come
     from different scatterers, so they are uncorrelated and their autocorrelations add."""
     return sum(S * rho_gauss(lag, sv, Ts, lam) * np.exp(-4j * np.pi * v * lag * Ts / lam) for S, v, sv in comps)
 
@@ -1260,6 +1260,26 @@ def sz_process(V, psi, strong=1, weak=2, notch=0.75, win="hann", N=1.0, Ts=TS, l
                 Py=Py, mask=mask, y=y)
 
 
+def sz_recover(V, phase_strong, phase_weak, notch=0.75, win="hann", Ts=TS, lam=LAM):
+    """The velocities of two overlaid, phase-coded trips, for samples V [..., M] and the phase each trip
+    carries in them (phase_strong, phase_weak: [M] or [..., M], in radians). The steps are those of
+    sz_process, which takes the transmitted code instead; this form suits recorded data whose first
+    trip is already coherent (its phase is then 0). Returns (v_strong, v_weak)."""
+    V = np.asarray(V)
+    M = V.shape[-1]
+    ps, pw = np.broadcast_to(phase_strong, V.shape), np.broadcast_to(phase_weak, V.shape)
+    xs = V * np.exp(-1j * ps)
+    vs = -lam / (4 * np.pi * Ts) * np.angle(autocorr(xs, 1))
+    mask = sz_notch_mask(np.ravel(vs), M, notch, Ts, lam).reshape(V.shape)
+    _, order = vel_axis(M, Ts, lam)
+    mask_f = np.empty_like(mask)
+    mask_f[..., order] = mask
+    X = np.fft.fft(xs * window(win, M), axis=-1)
+    X[mask_f] = 0
+    y = np.fft.ifft(X, axis=-1) * np.exp(1j * (ps - pw))
+    return vs, -lam / (4 * np.pi * Ts) * np.angle(autocorr(y, 1))
+
+
 KAPPAS = {"2/3": (2, 3), "3/4": (3, 4), "4/5": (4, 5)}      # PRT ratio T1/T2 = m/n
 
 
@@ -1321,6 +1341,20 @@ def dealias_sprt(v1, v2, T1, T2, lam=LAM):
     d = np.asarray(v1) - np.asarray(v2)
     i = np.argmin(np.abs(d[..., None] - lev), axis=-1)
     return wrap(np.asarray(v1) + 2 * k1[i] * lam / (4 * T1), ve)
+
+
+def dealias_pair(va, vb, va_a, va_b, vmax):
+    """Dealiasing with two unambiguous velocities in any ratio (two scans, say): of all the candidates
+    va + 2k·va_a and vb + 2l·va_b with |va + 2k·va_a| <= vmax, take the pair that agrees best.
+    Returns (v, gap): the candidate from va and the disagreement of its pair (m/s)."""
+    va, vb = np.asarray(va, float), np.asarray(vb, float)
+    v, gap = np.full(va.shape, np.nan), np.full(va.shape, np.inf)
+    for k in range(-int((vmax / va_a + 1) // 2), int((vmax / va_a + 1) // 2) + 1):
+        c = va + 2 * k * va_a
+        d = np.abs(wrap(c - vb, va_b))                     # distance to the nearest candidate from vb
+        better = (np.abs(c) <= vmax) & (d < gap)
+        v, gap = np.where(better, c, v), np.where(better, d, gap)
+    return v, np.where(np.isfinite(v), gap, np.nan)
 
 
 def sprt_segments(r_km, T1, T2):
