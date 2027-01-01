@@ -42,6 +42,7 @@ Contents in this version (NB1 to NB7)
   tables ............... interp_grid (multilinear lookup in precomputed tables),
                          threshold_for_pfa, snr_at_pd
   data ................. load_sector (class Sector)
+  radar images ......... load_views (class View), ppi (the maps that open the notebooks)
   panels ............... live_panel (figure as an image, sliders update on release,
                          optional collapsed advanced controls, optional note line,
                          optional sync function that sets one control from another)
@@ -51,7 +52,7 @@ numpy only (no scipy), so everything runs under Pyodide.
 """
 import numpy as np
 
-__version__ = "0.7.4 (1 Jan 2027)"
+__version__ = "0.7.5 (1 Jan 2027)"
 
 # ----------------------------------------------------------------------------
 # Constants
@@ -1893,6 +1894,73 @@ def live_panel(func, advanced=None, note=None, sync=None, **controls):
         rows.append(acc)
     update()
     display(W.VBox(rows + [status, img, txt]))
+
+
+# ----------------------------------------------------------------------------
+# Radar images (Level II), for the openings
+# ----------------------------------------------------------------------------
+VIEW_STEP = {"REF": 0.5, "VEL": 0.5, "SW": 0.5, "ZDR": 0.1, "RHO": 0.01, "CFP": 1.0}
+
+
+class View:
+    """One sweep of a radar, clipped around a storm, on a map in km from a chosen origin.
+    az (deg, gate centers), r (km), x0, y0 (where the radar is), elev (deg), t (s of the day),
+    label, and f: the fields ("REF", "VEL", "SW", "ZDR", "RHO", "CFP") as [azimuth, range], NaN = no data."""
+
+    def __init__(self, az, geo, label, fields):
+        n = next(iter(fields.values())).shape[1]
+        self.az, self.label, self.f = np.asarray(az, float), label, fields
+        self.r = geo[0] + geo[1] * np.arange(n)
+        self.dr, self.x0, self.y0, self.rot, self.elev, self.t = (float(g) for g in geo[1:7])
+
+    def xy(self, az, r):
+        """Map coordinates (km) of points at azimuth az (deg) and range r (km) from this radar."""
+        a = np.radians(np.asarray(az) + self.rot)
+        return self.x0 + r * np.sin(a), self.y0 + r * np.cos(a)
+
+    def polar(self, x, y):
+        """Azimuth (deg) and range (km) from this radar to a point on the map."""
+        return (np.degrees(np.arctan2(x - self.x0, y - self.y0)) - self.rot) % 360, float(np.hypot(x - self.x0, y - self.y0))
+
+    def centers(self):
+        return self.xy(self.az[:, None], self.r[None, :])
+
+    def edges(self):
+        a = self.az
+        full = a.size > 1 and (a[0] + 360 - a[-1]) < 3 * np.median(np.diff(a))
+        ext = np.r_[a[-1] - 360, a, a[0] + 360] if full else np.r_[2 * a[0] - a[1], a, 2 * a[-1] - a[-2]]
+        return self.xy((0.5 * (ext[1:] + ext[:-1]))[:, None], np.r_[self.r - self.dr / 2, self.r[-1] + self.dr / 2][None, :])
+
+
+def load_views(path):
+    """The sweeps in an opening-image file, as a dict of View."""
+    with np.load(path, allow_pickle=False) as d:
+        out = {}
+        for k in d.files:
+            if not k.endswith("_geo"):
+                continue
+            n = k[:-4]
+            f = {}
+            for key, step in VIEW_STEP.items():
+                if n + "_" + key in d.files:
+                    q = d[n + "_" + key]
+                    f[key] = np.where(q == -128, np.nan, q * step)
+            out[n] = View(d[n + "_az"], d[k], str(d[n + "_label"]), f)
+    return out
+
+
+def ppi(ax, view, data, vmin, vmax, cmap="turbo", box=None, where=None):
+    """Draws a field of a View as a map. data: a field name or an array; where: gates to show.
+    Returns the mesh, for a color bar."""
+    d = view.f[data] if isinstance(data, str) else np.asarray(data, float)
+    if where is not None:
+        d = np.where(where, d, np.nan)
+    x, y = view.edges()
+    h = ax.pcolormesh(x, y, np.ma.masked_invalid(d), vmin=vmin, vmax=vmax, cmap=cmap, shading="flat")
+    ax.set_facecolor("0.88"); ax.set_aspect("equal"); ax.grid(False)
+    if box is not None:
+        ax.set_xlim(*box[:2]); ax.set_ylim(*box[2:])
+    return h
 
 
 # ----------------------------------------------------------------------------
