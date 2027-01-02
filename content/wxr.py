@@ -52,7 +52,7 @@ numpy only (no scipy), so everything runs under Pyodide.
 """
 import numpy as np
 
-__version__ = "0.7.5 (1 Jan 2027)"
+__version__ = "0.7.6 (1 Jan 2027)"
 
 # ----------------------------------------------------------------------------
 # Constants
@@ -1647,8 +1647,8 @@ def parse_tilts(text):
         out.append((x[0], scans))
     if not out:
         raise ValueError("no tilts")
-    if len(out) > 6:
-        raise ValueError("at most six tilts")
+    if len(out) > 8:
+        raise ValueError("at most eight tilts")
     return out
 
 
